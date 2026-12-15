@@ -13,11 +13,17 @@
           "type": "file",
           "extensions": [
             "nsp",
-            "xci",
-            "nup"
+            "xci"
           ],
           "requires": [
-            "keys"
+            "keys",
+            "titlekeys"
+          ]
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "nup"
           ]
         }
       ]
@@ -27,6 +33,60 @@
       "label": "Your Nintendo Switch prod.keys",
       "role": "key",
       "shared": "switch.prod-keys"
+    },
+    {
+      "id": "titlekeys",
+      "label": "Your title.keys (NSP/XCI dumps with real tickets)",
+      "role": "key",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "keys"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "update",
+      "label": "Your game update (.nsp/.xci/.nup)",
+      "role": "update",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "nsp",
+            "xci",
+            "nup"
+          ],
+          "requires": [
+            "keys",
+            "titlekeys"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dlc1",
+      "label": "Your DLC (.nsp/.xci/.nup)",
+      "role": "dlc",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "nsp",
+            "xci",
+            "nup"
+          ],
+          "requires": [
+            "keys",
+            "titlekeys"
+          ]
+        }
+      ]
     }
   ],
   "prepare": {
@@ -40,7 +100,10 @@
       "--progress-lines",
       "--game={input:game}",
       "--keys={input:keys}",
-      "--dest={install}"
+      "--titlekeys={input:titlekeys}",
+      "--dest={install}",
+      "--update={input:update}",
+      "--dlc={input:dlc1}"
     ],
     "label": "Extracting your game (about a minute)",
     "done": [

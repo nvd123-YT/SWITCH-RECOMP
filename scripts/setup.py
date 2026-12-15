@@ -38,6 +38,10 @@ def aes_ecb_dec(key_hex, data):
                        input=data, capture_output=True)
     return r.stdout if r.returncode == 0 else None
 
+def find_named(base, env):
+    names = (base + ".exe", base) if sys.platform.startswith("win") else (base, base + ".exe")
+    return find_tool(names, env=env)
+
 def find_tool(names, env=None):
     if env and os.environ.get(env):
         return os.environ[env]
@@ -355,20 +359,55 @@ def extract_nup(game, datadir, out_dir_mode, zstd_bin):
                 shutil.copy2(src, os.path.join(cdir, name))
 
 # ---------------------------------------------------------------- main
+def find_titlekeys(gamefile, given):
+    if given and os.path.isfile(given):
+        return given
+    cands = [os.path.join(os.path.dirname(os.path.abspath(gamefile)), "title.keys")]
+    if sys.platform == "darwin":
+        h = os.environ.get("HOME")
+        if h: cands.append(os.path.join(h, "Library/Application Support/Ryujinx/system/title.keys"))
+    elif sys.platform.startswith("win"):
+        a = os.environ.get("APPDATA")
+        if a: cands.append(os.path.join(a, "Ryujinx/system/title.keys"))
+    else:
+        h = os.environ.get("HOME")
+        if h: cands.append(os.path.join(h, ".config/Ryujinx/system/title.keys"))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return given
+
+def extract_one(gamefile, datadir, out_dir_mode, keys_f, keys, titlekeys):
+    fmt = detect_format(gamefile)
+    print("%s format: %s" % (os.path.basename(gamefile), fmt), flush=True)
+    os.makedirs(datadir, exist_ok=True)   # hactool creates leaf dirs but not missing parents
+    if fmt == "nup":
+        zstd_bin = find_named("zstd", "ZSTD")
+        print("unpacking NUP...", flush=True)
+        extract_nup(gamefile, datadir, out_dir_mode, zstd_bin)
+    else:
+        hactool = find_named("hactool", "HACTOOL")
+        if not hactool:
+            raise SystemExit("hactool not found next to setup.py (tools/hactool), and none bundled")
+        tk = find_titlekeys(gamefile, titlekeys)
+        if fmt == "nsp":
+            extract_nsp(hactool, keys_f, gamefile, keys, tk, datadir, out_dir_mode)
+        else:
+            extract_xci(hactool, keys_f, gamefile, keys, tk, datadir, out_dir_mode)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", required=True, help="your .nsp/.xci/.nup dump")
-    ap.add_argument("--keys", required=True, help="your prod.keys")
+    ap.add_argument("--keys", help="your prod.keys (not needed for .nup dumps)")
     ap.add_argument("--titlekeys")
+    ap.add_argument("--update", help="optional: title update dump, layered over the base")
+    ap.add_argument("--dlc", action="append", default=[], help="optional: DLC dump to layer (repeatable)")
     ap.add_argument("--dest", help="install dir (where the game exe is)")
     ap.add_argument("--out-dir", help="build layout: extract exefs/ + romfs/ + control into this dir")
     ap.add_argument("--progress-lines", action="store_true", help="accepted for RecompLauncher, progress is printed either way")
     a = ap.parse_args()
     if not a.dest and not a.out_dir:
         ap.error("--dest or --out-dir is required")
-
-    fmt = detect_format(a.game)
-    print("game format: %s" % fmt, flush=True)
 
     if a.out_dir:
         datadir = a.out_dir
@@ -380,26 +419,18 @@ def main():
     os.makedirs(datadir, exist_ok=True)   # hactool creates leaf dirs but not missing parents
     keys_f = os.path.join(work_root, "prod.keys")
     os.makedirs(work_root, exist_ok=True)
-    filtered_keys(a.keys, keys_f)
+    if a.keys:
+        filtered_keys(a.keys, keys_f)
+    elif any(detect_format(f) != "nup" for f in [a.game] + ([a.update] if a.update else []) + list(a.dlc)):
+        raise SystemExit("--keys is required for .nsp/.xci dumps (your prod.keys)")
 
+    files = [a.game] + ([a.update] if a.update else []) + list(a.dlc)
     try:
-        if fmt == "nup":
-            zstd_bin = find_tool(("zstd.exe", "zstd"), env="ZSTD")
-            print("unpacking NUP...", flush=True)
-            extract_nup(a.game, datadir, bool(a.out_dir), zstd_bin)
-        else:
-            hactool = find_tool(("hactool.exe", "hactool"), env="HACTOOL")
-            if not hactool:
-                raise SystemExit("hactool not found next to setup.py (tools/hactool), and none bundled")
-            if fmt == "nsp":
-                extract_nsp(hactool, keys_f, a.game, a.keys, a.titlekeys, datadir, bool(a.out_dir))
-            else:
-                extract_xci(hactool, keys_f, a.game, a.keys, a.titlekeys, datadir, bool(a.out_dir))
+        for i, f in enumerate(files):
+            if i:
+                print("layering %s..." % os.path.basename(f), flush=True)
+            extract_one(f, datadir, bool(a.out_dir), keys_f, a.keys, a.titlekeys)
     finally:
-        if a.out_dir:
-            shutil.rmtree(work_root, ignore_errors=True)
-
-    if not a.out_dir:
         shutil.rmtree(work_root, ignore_errors=True)   # unpacked NCAs are large; the game data stays
     print("done: your game is in %s" % datadir, flush=True)
 
