@@ -13,6 +13,7 @@ cp "$SRC/${OUT_NAME}_data/control.nacp" "$SRC/${OUT_NAME}_data/icon_AmericanEngl
 cp recomplauncher.json "$PKG/"
 mkdir -p "$PKG/tools" && cp scripts/setup.py "$PKG/tools/"
 [ -x tools/hactool ] && cp tools/hactool "$PKG/tools/" || true
+[ -x tools/zstd ] && cp tools/zstd "$PKG/tools/" || true
 tar -czf "dist/$LAUNCHER_NAME-linux.tar.gz" -C "$PKG" .
 
 # AppImage (self-extracting squashfs with an AppRun that finds the exe next to it)

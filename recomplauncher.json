@@ -6,13 +6,15 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your game (.nsp)",
+      "label": "Your game (.nsp/.xci/.nup)",
       "role": "game",
       "formats": [
         {
           "type": "file",
           "extensions": [
-            "nsp"
+            "nsp",
+            "xci",
+            "nup"
           ],
           "requires": [
             "keys"

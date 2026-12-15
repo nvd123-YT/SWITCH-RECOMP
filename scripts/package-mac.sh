@@ -19,6 +19,7 @@ cp recomplauncher.json dist/package-mac/
 mkdir -p dist/package-mac/tools
 cp scripts/setup.py dist/package-mac/tools/
 [ -x tools/hactool ] && cp tools/hactool dist/package-mac/tools/ || true
+[ -x tools/zstd ] && cp tools/zstd dist/package-mac/tools/ || true
 
 # SDL2 dylib into Frameworks (from brew or SDL2_PREFIX). the exe references
 # @rpath/libSDL2-2.0.0.dylib, so keep that file name and add the rpath; the dylib's

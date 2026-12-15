@@ -21,11 +21,12 @@ jobs:
       - uses: actions/checkout@v4
         with: { submodules: recursive, clean: false }
       - name: Install SDL2
-        run: brew install sdl2 sdl2_ttf sdl2_image pkg-config
+        run: brew install sdl2 sdl2_ttf sdl2_image pkg-config zstd
       - name: Build hactool
         run: |
           git clone --depth 1 https://github.com/SciresM/hactool.git /tmp/hactool
           cp /tmp/hactool/config.mk.template /tmp/hactool/config.mk
+          git -C /tmp/hactool apply "$GITHUB_WORKSPACE/engine/patches/hactool-bktr-layout.patch" || true
           make -C /tmp/hactool -j4 && mkdir -p tools && cp /tmp/hactool/hactool tools/
       - name: Build runtime (sdl2)
         run: python3 engine/switchrecomp.py --build-runtime --target macos --backend sdl2 --cc clang
@@ -37,6 +38,7 @@ jobs:
           for f in libSDL2-2.0.0.dylib libSDL2_ttf-2.0.0.dylib libSDL2_image-2.0.0.dylib; do
             cp -L "$(brew --prefix)/lib/$f" dist/tool-libs/
           done
+          cp "$(brew --prefix)/bin/zstd" tools/zstd
           python3 scripts/package_launcher.py --platform macos --tool dist/SwitchRecomp \
             --runtime engine/bin/runtime_macos_sdl2 --libdir dist/tool-libs --engine engine \
             --out dist/SwitchRecomp-launcher-macOS.zip
@@ -66,7 +68,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential python3 libsdl2-dev libx11-dev libgl-dev libegl-dev \
-            libsdl2-ttf-dev libsdl2-image-dev pkg-config mingw-w64 gcc-mingw-w64-x86-64-win32 squashfs-tools zip
+            libsdl2-ttf-dev libsdl2-image-dev pkg-config mingw-w64 gcc-mingw-w64-x86-64-win32 squashfs-tools zip zstd
       - name: Build runtimes (linux x11, headless, windows cross)
         run: |
           python3 engine/switchrecomp.py --build-runtime --target linux --backend x11 --cc gcc
@@ -78,6 +80,7 @@ jobs:
         run: |
           mkdir -p dist/tool-libs dist/tool-libs-win
           for f in libSDL2-2.0.so.0 libSDL2_ttf-2.0.so.0 libSDL2_image-2.0.so.0; do cp -L /usr/lib/x86_64-linux-gnu/$f dist/tool-libs/; done
+          cp /usr/bin/zstd tools/zstd
           python3 scripts/package_launcher.py --platform linux --tool dist/SwitchRecomp.bin \
             --runtime engine/bin/runtime_linux_x11 --libdir dist/tool-libs --engine engine \
             --out dist/SwitchRecomp-launcher-linux.tar.gz
@@ -86,6 +89,9 @@ jobs:
           for a in *.tar.gz; do tar xzf "$a"; done
           S2=$PWD/SDL2-2.30.9/x86_64-w64-mingw32; SI=$PWD/SDL2_image-2.8.2/x86_64-w64-mingw32; ST=$PWD/SDL2_ttf-2.22.0/x86_64-w64-mingw32
           x86_64-w64-mingw32-gcc -O2 -DSDL_MAIN_HANDLED "$GITHUB_WORKSPACE/engine/tool/main.c" "$GITHUB_WORKSPACE/engine/tool/gfx.c" "$GITHUB_WORKSPACE/engine/tool/music.c" -I"$S2/include/SDL2" -I"$SI/include/SDL2" -I"$ST/include/SDL2" -L"$S2/lib" -L"$SI/lib" -L"$ST/lib" -static -lSDL2_image -lSDL2_ttf -lSDL2 -mwindows -lsetupapi -lwinmm -limm32 -lversion -lole32 -loleaut32 -luuid -lgdi32 -lcfgmgr32 -lshell32 -lcomdlg32 -lshlwapi -lusp10 -lrpcrt4 -lm -o "$GITHUB_WORKSPACE/dist/SwitchRecomp.exe"
+          curl -fsSL -o /tmp/zstdwin.zip https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-v1.5.6-win64.zip
+          python3 -c "import zipfile; zipfile.ZipFile('/tmp/zstdwin.zip').extractall('/tmp/zstdwin')"
+          cp $(find /tmp/zstdwin -name 'zstd.exe' | head -1) tools/zstd.exe
           cd "$GITHUB_WORKSPACE"
           python3 scripts/package_launcher.py --platform win64 --tool dist/SwitchRecomp.exe \
             --runtime engine/bin/runtime_win64_win32.exe --libdir dist/tool-libs-win --engine engine \
@@ -94,6 +100,7 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/SciresM/hactool.git /tmp/hactool
           cp /tmp/hactool/config.mk.template /tmp/hactool/config.mk
+          git -C /tmp/hactool apply "$GITHUB_WORKSPACE/engine/patches/hactool-bktr-layout.patch" || true
           make -C /tmp/hactool -j4 && mkdir -p tools && cp /tmp/hactool/hactool tools/
           cp -r /tmp/hactool /tmp/hactool-win && make -C /tmp/hactool-win clean >/dev/null; find /tmp/hactool-win -name '*.o' -delete; find /tmp/hactool-win -name '*.a' -delete
           make -C /tmp/hactool-win -j4 CC=x86_64-w64-mingw32-gcc && cp /tmp/hactool-win/hactool.exe tools/

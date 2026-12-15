@@ -14,6 +14,7 @@ cp recomplauncher.json "$PKG/"
 mkdir -p "$PKG/tools" && cp scripts/setup.py "$PKG/tools/"
 [ -x tools/hactool.exe ] && cp tools/hactool.exe "$PKG/tools/" || true
 [ -x tools/hactool ] && cp tools/hactool "$PKG/tools/hactool.exe" || true
+[ -x tools/zstd.exe ] && cp tools/zstd.exe "$PKG/tools/" || true
 rm -f "dist/$LAUNCHER_NAME-windows.zip"
 (cd "$PKG" && zip -qr "../$LAUNCHER_NAME-windows.zip" .)
 echo "packaged: dist/$LAUNCHER_NAME-windows.zip"

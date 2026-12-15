@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""SwitchRecomp setup: extract your own Switch dump (NSP + prod.keys) into the game folder.
+"""Extract your own Switch dump into the game folder. Formats: .nsp, .xci, .nup.
 
 Run by RecompLauncher as the prepare step (see recomplauncher.json), or by hand:
-  python3 setup.py --game=game.nsp --keys=prod.keys [--titlekeys=title.keys] --dest=<install dir>
+  python3 setup.py --game=game.nsp|.xci|.nup --keys=prod.keys [--titlekeys=title.keys] --dest=<install dir>
+  python3 setup.py --game=... --keys=... --out-dir=<dir>     # build layout: <dir>/exefs, <dir>/romfs, <dir>/control
 
-Uses the hactool binary sitting next to this file (tools/hactool[.exe]). Nothing is
-downloaded; your dump never leaves your machine."""
-import argparse, glob, os, struct, subprocess, sys
+NSP/XCI go through the bundled hactool (tools/hactool[.exe], via openssl for key derivation);
+NUP (clean-room unencrypted container, base+updates+DLC in one file) is parsed directly here,
+with zstd frames decompressed by the bundled tools/zstd[.exe] (or a system zstandard module).
+Nothing is downloaded; your dump never leaves your machine."""
+import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, shutil
 
 def _out_name():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +38,57 @@ def aes_ecb_dec(key_hex, data):
                        input=data, capture_output=True)
     return r.stdout if r.returncode == 0 else None
 
+def find_tool(names, env=None):
+    if env and os.environ.get(env):
+        return os.environ[env]
+    here = os.path.dirname(os.path.abspath(__file__))
+    for d in (here, os.path.join(here, "..", "tools"), os.path.join(os.getcwd(), "tools")):
+        for n in names:
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                return p
+    return None
+
+def run(cmd, quiet=False):
+    if not quiet:
+        print("+ " + " ".join(cmd), flush=True)
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout[-2000:] + r.stderr[-2000:])
+        raise SystemExit("command failed: %s" % cmd[0])
+    return r
+
+# ---------------------------------------------------------------- key derivation
+def tik_candidates(tik, prodkeys, titlekeys):
+    """[(kind, hexkey)] for one ticket: kind 'titlekey' (real ticket: pass to hactool --titlekey,
+    it unwraps the KEK) or 'contentkey' (scene/fake ticket: the decrypted block IS the content key)."""
+    if len(tik) < 0x2B0:
+        return []
+    keys = load_keys(prodkeys)
+    rights = tik[0x2A0:0x2B0]
+    if titlekeys and os.path.isfile(titlekeys):
+        for ln in open(titlekeys):
+            ln = ln.strip()
+            if "=" in ln:
+                k, v = [x.strip() for x in ln.split("=", 1)]
+                if k.lower() == rights.hex():
+                    return [("titlekey", v.lower())]
+    if tik[4:20] != b"\xff" * 16:
+        return []   # real signed ticket without a title.keys entry: cannot derive
+    block = tik[0x180:0x190]
+    gen = rights[15]
+    revs = ([gen - 1] if gen >= 1 else []) + list(range(16))
+    out, seen = [], set()
+    for rev in revs:
+        if rev in seen: continue
+        seen.add(rev)
+        tk = keys.get("titlekek_%02x" % rev)
+        if not tk: continue
+        dec = aes_ecb_dec(tk, block)
+        if dec and len(dec) == 16:
+            out.append(("contentkey", dec.hex()))
+    return out
+
 def pfs0_files(nsp):
     d = open(nsp, "rb").read(0x10000)
     magic, count, strsz, _ = struct.unpack("<4sIII", d[:16])
@@ -48,36 +102,15 @@ def pfs0_files(nsp):
         out.append((name, hdr + off, size))
     return out
 
-def content_candidates(nsp, prodkeys, titlekeys):
-    keys = load_keys(prodkeys)
-    files = pfs0_files(nsp)
-    tiks = [(n, o, s) for (n, o, s) in files if n.endswith(".tik")]
-    if not tiks:
-        return []
-    raw = open(nsp, "rb"); raw.seek(tiks[0][1]); tik = raw.read(tiks[0][2]); raw.close()
-    rights = tik[0x2A0:0x2B0]
-    if titlekeys and os.path.isfile(titlekeys):
-        for ln in open(titlekeys):
-            ln = ln.strip()
-            if "=" in ln:
-                k, v = [x.strip() for x in ln.split("=", 1)]
-                if k.lower() == rights.hex():
-                    return [v.lower()]
-    if tik[4:20] != b"\xff" * 16:
-        return []
-    block = tik[0x180:0x190]
-    gen = rights[15]
-    revs = ([gen - 1] if gen >= 1 else []) + list(range(16))
-    out, seen = [], set()
-    for rev in revs:
-        if rev in seen: continue
-        seen.add(rev)
-        tk = keys.get("titlekek_%02x" % rev)
-        if not tk: continue
-        dec = aes_ecb_dec(tk, block)
-        if dec and len(dec) == 16:
-            out.append(dec.hex())
-    return out
+def filtered_keys(src, dst):
+    out = []
+    for ln in open(src):
+        ln = ln.strip()
+        if "=" in ln:
+            k, v = [x.strip() for x in ln.split("=", 1)]
+            if len(v) in (32, 64):
+                out.append("%s = %s" % (k, v))
+    open(dst, "w").write("\n".join(out) + "\n")
 
 def find_data_dir(dest):
     cands = []
@@ -88,81 +121,286 @@ def find_data_dir(dest):
             return os.path.join(os.path.dirname(exe), OUT_NAME + "_data")
     return os.path.join(dest, OUT_NAME + "_data")
 
-def run(cmd):
-    print("+ " + " ".join(cmd), flush=True)
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.stderr.write(r.stdout[-2000:] + r.stderr[-2000:])
-        raise SystemExit("command failed: %s" % cmd[0])
+def detect_format(path):
+    with open(path, "rb") as f:
+        head = f.read(0x104)
+    if head[:3] == b"NUP" and len(head) > 3 and head[3] == 1:
+        return "nup"
+    if head[:4] == b"PFS0":
+        return "nsp"
+    if len(head) >= 0x104 and head[0x100:0x104] == b"HEAD":
+        return "xci"
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".nsp", ".xci", ".nup"):
+        return ext[1:]
+    raise SystemExit("unsupported game file (need .nsp, .xci or .nup): %s" % path)
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--game", required=True, help="your .nsp dump")
-    ap.add_argument("--keys", required=True, help="your prod.keys")
-    ap.add_argument("--titlekeys")
-    ap.add_argument("--dest", required=True, help="install dir (where the game exe is)")
-    ap.add_argument("--progress-lines", action="store_true", help="accepted for RecompLauncher, progress is printed either way")
-    a = ap.parse_args()
+# ---------------------------------------------------------------- hactool path (NSP / XCI)
+def extract_via_hactool(hactool, keys_f, cands, prog, ctrl, datadir, out_dir_mode):
+    exefs = os.path.join(datadir, "exefs")
+    romfs = os.path.join(datadir, "romfs")
+    os.makedirs(datadir, exist_ok=True)
+    ok = False
+    for kind, val in cands:
+        print("extracting your game (this takes a moment)...", flush=True)
+        flag = "--titlekey=" if kind == "titlekey" else "--contentkey="
+        subprocess.run([hactool, "-k", keys_f, flag + val,
+                        "--exefsdir=" + exefs, "--romfsdir=" + romfs, prog],
+                       capture_output=True, text=True)
+        if os.path.isfile(os.path.join(exefs, "main")):
+            ok = True
+            break
+    if not ok:
+        raise SystemExit("extraction failed (wrong keys? not this game's dump?)")
+    if ctrl:
+        subprocess.run([hactool, "-k", keys_f, "--romfsdir=" + os.path.join(datadir, "control"), ctrl],
+                       capture_output=True, text=True)
+        for name in ("control.nacp", "icon_AmericanEnglish.dat"):
+            src = os.path.join(datadir, "control", name)
+            if os.path.isfile(src):
+                dst = os.path.join(datadir, name)
+                if out_dir_mode:
+                    shutil.copy2(src, dst)
+                else:
+                    os.replace(src, dst)
 
-    here = os.path.dirname(os.path.abspath(__file__))
-    hactool = None
-    for cand in ("hactool.exe", "hactool"):
-        p = os.path.join(here, cand)
-        if os.path.isfile(p):
-            hactool = p; break
-    if not hactool:
-        raise SystemExit("hactool not found next to setup.py (tools/)")
-
-    work = os.path.join(a.dest, ".setup-work")
-    os.makedirs(work, exist_ok=True)
-    # filtered keys for old hactool (drop over-long entries)
-    keys_f = os.path.join(work, "prod.keys")
-    out = []
-    for ln in open(a.keys):
-        ln = ln.strip()
-        if "=" in ln:
-            k, v = [x.strip() for x in ln.split("=", 1)]
-            if len(v) in (32, 64): out.append("%s = %s" % (k, v))
-    open(keys_f, "w").write("\n".join(out) + "\n")
-
-    print("unpacking NSP...", flush=True)
-    run([hactool, "-t", "pfs0", "-k", keys_f, "-x", "--pfs0dir=" + work, a.game])
-    ncas = sorted(glob.glob(os.path.join(work, "*.nca")), key=os.path.getsize, reverse=True)
-    if not ncas:
-        raise SystemExit("no NCA found in the NSP")
-    prog = ncas[0]
+def find_ctrl(hactool, keys_f, ncas):
     ctrl = None
     for f in ncas:
         r = subprocess.run([hactool, "-k", keys_f, "-i", f], capture_output=True, text=True)
         if "Content Type:" in r.stdout and "Control" in r.stdout.split("Content Type:")[1].splitlines()[0]:
             ctrl = f
+    return ctrl
 
-    datadir = find_data_dir(a.dest)
-    os.makedirs(datadir, exist_ok=True)   # hactool creates leaf dirs but not missing parents
-    exefs = os.path.join(datadir, "exefs")
-    romfs = os.path.join(datadir, "romfs")
-    cands = content_candidates(a.game, a.keys, a.titlekeys)
-    if not cands:
-        raise SystemExit("could not derive the content key (need prod.keys with titlekek entries, or a title.keys with this game's rights id)")
-    ok = False
-    for cand in cands:
-        print("extracting your game (this takes a moment)...", flush=True)
-        r = subprocess.run([hactool, "-k", keys_f, "--contentkey=" + cand,
-                            "--exefsdir=" + exefs, "--romfsdir=" + romfs, prog],
-                           capture_output=True, text=True)
-        if os.path.isfile(os.path.join(exefs, "main")):
-            ok = True; break
-    if not ok:
-        raise SystemExit("extraction failed (wrong keys? not this game's NSP?)")
-    if ctrl:
-        r = subprocess.run([hactool, "-k", keys_f, "--romfsdir=" + os.path.join(datadir, "control"), ctrl],
-                           capture_output=True, text=True)
+def extract_nsp(hactool, keys_f, game, prodkeys, titlekeys, datadir, out_dir_mode):
+    work = tempfile.mkdtemp(prefix="swr-nsp-")
+    try:
+        files = pfs0_files(game)
+        tiks = [(n, o, s) for (n, o, s) in files if n.endswith(".tik")]
+        if not tiks:
+            raise SystemExit("no .tik in the NSP")
+        with open(game, "rb") as raw:
+            raw.seek(tiks[0][1]); tik = raw.read(tiks[0][2])
+        cands = tik_candidates(tik, prodkeys, titlekeys)
+        if not cands:
+            raise SystemExit("could not derive the key (need prod.keys with titlekek entries, or a title.keys with this game's rights id)")
+        print("unpacking NSP...", flush=True)
+        run([hactool, "-t", "pfs0", "-k", keys_f, "-x", "--pfs0dir=" + work, game])
+        ncas = sorted(glob.glob(os.path.join(work, "*.nca")), key=os.path.getsize, reverse=True)
+        if not ncas:
+            raise SystemExit("no NCA found in the NSP")
+        extract_via_hactool(hactool, keys_f, cands, ncas[0], find_ctrl(hactool, keys_f, ncas), datadir, out_dir_mode)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+def extract_xci(hactool, keys_f, game, prodkeys, titlekeys, datadir, out_dir_mode):
+    work = tempfile.mkdtemp(prefix="swr-xci-")
+    secure = os.path.join(work, "secure")
+    try:
+        print("unpacking XCI secure partition...", flush=True)
+        run([hactool, "-t", "xci", "-x", "-k", keys_f, "--outdir=" + work, game])
+        ncas = sorted(glob.glob(os.path.join(secure, "*.nca")), key=os.path.getsize, reverse=True)
+        tiks = glob.glob(os.path.join(secure, "*.tik"))
+        if not ncas or not tiks:
+            raise SystemExit("no NCA/ticket found in the XCI secure partition")
+        cands = tik_candidates(open(tiks[0], "rb").read(), prodkeys, titlekeys)
+        if not cands:
+            raise SystemExit("could not derive the key (need prod.keys with titlekek entries, or a title.keys with this game's rights id)")
+        extract_via_hactool(hactool, keys_f, cands, ncas[0], find_ctrl(hactool, keys_f, ncas), datadir, out_dir_mode)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+# ---------------------------------------------------------------- NUP path (own parser, spec v1)
+def _zstd_decompress(data, size, zstd_bin):
+    try:
+        import zstandard
+        return zstandard.ZstdDecompressor().decompress(data, max_output_size=size)
+    except ImportError:
+        pass
+    if not zstd_bin:
+        raise SystemExit("this .nup uses zstd compression: bundle tools/zstd with the game (or pip install zstandard)")
+    fd, tmp = tempfile.mkstemp(prefix="swr-zstd-")
+    try:
+        with os.fdopen(fd, "wb") as o:
+            o.write(data)
+        r = subprocess.run([zstd_bin, "-d", "-q", "-c", tmp], capture_output=True)
+    finally:
+        os.unlink(tmp)
+    if r.returncode != 0:
+        raise SystemExit("zstd decompression failed (%s)" % zstd_bin)
+    return r.stdout
+
+def extract_nup(game, datadir, out_dir_mode, zstd_bin):
+    f = open(game, "rb")
+    sb = f.read(0x80)
+    if sb[:3] != b"NUP" or sb[3] != 1:
+        raise SystemExit("not a NUP file: %s" % game)
+    header_size, _ver = struct.unpack_from("<HH", sb, 4)
+    toc_off, toc_size = struct.unpack_from("<QQ", sb, 8)
+    toc_sha = sb[0x18:0x38]
+    blob_off, file_size = struct.unpack_from("<QQ", sb, 0x38)
+    pkg_count, = struct.unpack_from("<I", sb, 0x48)
+    f.seek(toc_off)
+    toc = f.read(toc_size)
+    if hashlib.sha256(toc).digest() != toc_sha:
+        print("warning: NUP TOC checksum mismatch (continuing)", flush=True)
+    if toc[:3] != b"TOC":
+        raise SystemExit("corrupt NUP TOC")
+    dir_count, file_count, pool_off = struct.unpack_from("<QQQ", toc, 8)
+    pool = toc[pool_off:]
+    def sname(off, ln):
+        return pool[off:off + ln].decode("utf-8", "replace")
+    pkgs = []
+    for i in range(pkg_count):
+        o = 0x30 + i * 0x40
+        tid, root_dir, exefs_dir, romfs_dir, version = struct.unpack_from("<QIIII", toc, o)
+        kind, flags = toc[o + 0x18], toc[o + 0x19]
+        meta_off, meta_size = struct.unpack_from("<QI", toc, o + 0x20)
+        pkgs.append(dict(tid=tid, root=root_dir, exefs=exefs_dir, romfs=romfs_dir,
+                         version=version, kind=kind, flags=flags, meta=(meta_off, meta_size)))
+    dirs_base = 0x30 + pkg_count * 0x40
+    dirs = []
+    for i in range(dir_count):
+        o = dirs_base + i * 0x18
+        noff, nlen, fc, cc = struct.unpack_from("<IIII", toc, o)
+        dirs.append((sname(noff, nlen), fc, cc))
+    files_base = dirs_base + dir_count * 0x18
+    files = []
+    for i in range(file_count):
+        o = files_base + i * 0x50
+        noff, nlen, size, eoff, esize = struct.unpack_from("<IIQQQ", toc, o)
+        sha = toc[o + 0x20:o + 0x40]
+        codec = toc[o + 0x40]
+        files.append((sname(noff, nlen), size, eoff, esize, sha, codec))
+    child_base = files_base + file_count * 0x50
+    children = [struct.unpack_from("<I", toc, child_base + 4 * i)[0]
+                for i in range((pool_off - child_base) // 4)]
+
+    def walk(dir_idx, prefix, out):
+        name, fc, cc = dirs[dir_idx]
+        for s in range(fc, fc + cc):
+            nid = children[s]
+            if nid < dir_count:
+                walk(nid, prefix + [dirs[nid][0]], out)
+            else:
+                fn = files[nid - dir_count]
+                out.append(("/".join(prefix + [fn[0]]) if prefix else fn[0], fn))
+
+    def extract_file(fn, dest):
+        _name, size, eoff, esize, sha, codec = fn
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        h = hashlib.sha256()
+        if size == 0:
+            open(dest, "wb").close()
+            return
+        if codec == 0:
+            f.seek(eoff)
+            with open(dest, "wb") as o:
+                left = esize
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk: break
+                    h.update(chunk); o.write(chunk); left -= len(chunk)
+        elif codec == 1:
+            f.seek(eoff)
+            data = f.read(esize)
+            if len(data) != esize:
+                raise SystemExit("truncated NUP extent for %s" % dest)
+            content = _zstd_decompress(data, size, zstd_bin)
+            h.update(content)
+            with open(dest, "wb") as o:
+                o.write(content)
+        else:
+            raise SystemExit("unsupported NUP codec %d for %s" % (codec, dest))
+        if h.digest() != sha:
+            raise SystemExit("checksum mismatch extracting %s (corrupt .nup?)" % dest)
+
+    order = {0: 0, 1: 1, 2: 2}
+    pkgs.sort(key=lambda p: (order.get(p["kind"], 3), p["version"] if p["kind"] == 1 else 0))
+    os.makedirs(datadir, exist_ok=True)
+    meta_done = False
+    for p in pkgs:
+        for sub, dindex in (("exefs", p["exefs"]), ("romfs", p["romfs"])):
+            if dindex == 0xFFFFFFFF:
+                continue
+            entries = []
+            walk(dindex, [], entries)
+            rootname = dirs[dindex][0]
+            for rel, fn in entries:
+                # paths are relative to the subtree dir itself (its own name is the kind word)
+                r = rel[len(rootname) + 1:] if rootname and rel.startswith(rootname + "/") else rel
+                if r:
+                    extract_file(fn, os.path.join(datadir, sub, r))
+        if not meta_done and p["meta"][1] > 0:
+            meta_done = True
+            moff, msize = p["meta"]
+            f.seek(moff)
+            meta = f.read(msize)
+            o = 0
+            while o + 8 <= len(meta):
+                typ, _res, sz = struct.unpack_from("<HHI", meta, o)
+                payload = meta[o + 8:o + 8 + sz]
+                if typ == 0x0002:
+                    open(os.path.join(datadir, "control.nacp"), "wb").write(payload)
+                elif typ == 0x0003:
+                    open(os.path.join(datadir, "icon_AmericanEnglish.dat"), "wb").write(payload)
+                o += 8 + sz
+    f.close()
+    if out_dir_mode:
+        cdir = os.path.join(datadir, "control")
+        os.makedirs(cdir, exist_ok=True)
         for name in ("control.nacp", "icon_AmericanEnglish.dat"):
-            src = os.path.join(datadir, "control", name)
+            src = os.path.join(datadir, name)
             if os.path.isfile(src):
-                os.replace(src, os.path.join(datadir, name))
-    import shutil
-    shutil.rmtree(work, ignore_errors=True)   # the unpacked NCAs are ~200 MB; the game data stays
+                shutil.copy2(src, os.path.join(cdir, name))
+
+# ---------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--game", required=True, help="your .nsp/.xci/.nup dump")
+    ap.add_argument("--keys", required=True, help="your prod.keys")
+    ap.add_argument("--titlekeys")
+    ap.add_argument("--dest", help="install dir (where the game exe is)")
+    ap.add_argument("--out-dir", help="build layout: extract exefs/ + romfs/ + control into this dir")
+    ap.add_argument("--progress-lines", action="store_true", help="accepted for RecompLauncher, progress is printed either way")
+    a = ap.parse_args()
+    if not a.dest and not a.out_dir:
+        ap.error("--dest or --out-dir is required")
+
+    fmt = detect_format(a.game)
+    print("game format: %s" % fmt, flush=True)
+
+    if a.out_dir:
+        datadir = a.out_dir
+        work_root = tempfile.mkdtemp(prefix="swr-extract-")
+    else:
+        datadir = find_data_dir(a.dest)
+        work_root = os.path.join(a.dest, ".setup-work")
+        os.makedirs(work_root, exist_ok=True)
+    os.makedirs(datadir, exist_ok=True)   # hactool creates leaf dirs but not missing parents
+    keys_f = os.path.join(work_root, "prod.keys")
+    os.makedirs(work_root, exist_ok=True)
+    filtered_keys(a.keys, keys_f)
+
+    try:
+        if fmt == "nup":
+            zstd_bin = find_tool(("zstd.exe", "zstd"), env="ZSTD")
+            print("unpacking NUP...", flush=True)
+            extract_nup(a.game, datadir, bool(a.out_dir), zstd_bin)
+        else:
+            hactool = find_tool(("hactool.exe", "hactool"), env="HACTOOL")
+            if not hactool:
+                raise SystemExit("hactool not found next to setup.py (tools/hactool), and none bundled")
+            if fmt == "nsp":
+                extract_nsp(hactool, keys_f, a.game, a.keys, a.titlekeys, datadir, bool(a.out_dir))
+            else:
+                extract_xci(hactool, keys_f, a.game, a.keys, a.titlekeys, datadir, bool(a.out_dir))
+    finally:
+        if a.out_dir:
+            shutil.rmtree(work_root, ignore_errors=True)
+
+    if not a.out_dir:
+        shutil.rmtree(work_root, ignore_errors=True)   # unpacked NCAs are large; the game data stays
     print("done: your game is in %s" % datadir, flush=True)
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ prod.keys
 title.keys
 game/
 tools/hactool*
+tools/zstd*
 # builds
 dist/
 *.ppm
