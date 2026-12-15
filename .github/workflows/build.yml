@@ -91,7 +91,7 @@ jobs:
           x86_64-w64-mingw32-gcc -O2 -DSDL_MAIN_HANDLED "$GITHUB_WORKSPACE/engine/tool/main.c" "$GITHUB_WORKSPACE/engine/tool/gfx.c" "$GITHUB_WORKSPACE/engine/tool/music.c" -I"$S2/include/SDL2" -I"$SI/include/SDL2" -I"$ST/include/SDL2" -L"$S2/lib" -L"$SI/lib" -L"$ST/lib" -static -lSDL2_image -lSDL2_ttf -lSDL2 -mwindows -lsetupapi -lwinmm -limm32 -lversion -lole32 -loleaut32 -luuid -lgdi32 -lcfgmgr32 -lshell32 -lcomdlg32 -lshlwapi -lusp10 -lrpcrt4 -lm -o "$GITHUB_WORKSPACE/dist/SwitchRecomp.exe"
           curl -fsSL -o /tmp/zstdwin.zip https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-v1.5.6-win64.zip
           python3 -c "import zipfile; zipfile.ZipFile('/tmp/zstdwin.zip').extractall('/tmp/zstdwin')"
-          cp $(find /tmp/zstdwin -name 'zstd.exe' | head -1) tools/zstd.exe
+          cp $(find /tmp/zstdwin -name 'zstd.exe' | head -1) "$GITHUB_WORKSPACE/tools/zstd.exe"
           cd "$GITHUB_WORKSPACE"
           python3 scripts/package_launcher.py --platform win64 --tool dist/SwitchRecomp.exe \
             --runtime engine/bin/runtime_win64_win32.exe --libdir dist/tool-libs-win --engine engine \
