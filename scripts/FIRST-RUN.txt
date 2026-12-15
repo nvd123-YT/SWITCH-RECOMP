@@ -1,0 +1,21 @@
+FIRST RUN — one-time setup (extract your own dump)
+
+This release does not contain the game. Before playing, extract YOUR dump
+(.nsp, .xci or .nup) into the game folder, once:
+
+  python3 tools/setup.py --game=<your dump> --keys=<your prod.keys> --dest=.
+
+Run that from the folder containing the .app (or the mounted .dmg).
+It needs python3 and openssl on PATH; hactool and zstd are bundled in tools/.
+Real-ticket dumps also work: add --titlekeys=<your title.keys>.
+
+Then launch the app. First launch on macOS: right-click the .app -> Open
+(it is ad-hoc signed, not notarized, so Gatekeeper asks once).
+
+Controls are preset in the .ini next to the game (arrows = move, Space = jump,
+Left Shift = run — per-game defaults). Press Esc in game for the pause menu:
+settings, keyboard bindings, frame rate, save states.
+
+Or use the SwitchRecomp launcher bundle (SwitchRecomp-launcher-*): its
+Recompile tile accepts .nsp/.xci/.nup dumps directly — extract + build games
+from there.

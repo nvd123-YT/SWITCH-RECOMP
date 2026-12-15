@@ -13,7 +13,7 @@ The bundle is everything the tool needs to run and to recompile games:
   games/            where games are made and found (empty here, or seeded with --game-dir)
 
 usage: package_launcher.py --platform macos|linux|win64 --tool BIN --runtime BIN
-                           --libdir DIR --engine DIR --out ARCHIVE [--game-dir DIR]
+                           --libdir DIR --engine DIR --out ARCHIVE [--game-dir DIR] [--tools-dir DIR]
 """
 import argparse, glob, os, plistlib, shutil, subprocess, sys, tempfile
 
@@ -86,6 +86,7 @@ def main():
     ap.add_argument("--engine", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--game-dir", help="game folder to seed games/<name> with (exe, code module, _data)")
+    ap.add_argument("--tools-dir", help="dir with hactool[.exe]/zstd[.exe] binaries to bundle in tools/ (for the in-launcher extractor)")
     a = ap.parse_args()
 
     stage = tempfile.mkdtemp(prefix="launcher-")
@@ -113,6 +114,19 @@ def main():
         shutil.copy2(a.tool, os.path.join(exedir, TOOL_NAME[a.platform]))
         os.makedirs(os.path.join(root, "bin"))
         shutil.copy2(a.runtime, os.path.join(root, "bin", RUNTIME_NAME[a.platform]))
+        # the extractor (Recompile tile accepts .nsp/.xci/.nup): setup.py + its tools
+        setup_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "setup.py")
+        if os.path.exists(setup_src):
+            os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+            shutil.copy2(setup_src, os.path.join(root, "scripts", "setup.py"))
+        if a.tools_dir:
+            tdst = os.path.join(root, "tools")
+            os.makedirs(tdst, exist_ok=True)
+            pats = ("hactool.exe", "zstd.exe") if a.platform == "win64" else ("hactool", "zstd")
+            for pat in pats:
+                p = os.path.join(a.tools_dir, pat)
+                if os.path.isfile(p):
+                    shutil.copy2(p, os.path.join(tdst, pat))
         ver = subprocess.run(["git", "-C", a.engine, "rev-parse", "--short=10", "HEAD"],
                              capture_output=True, text=True).stdout.strip() or "dev"
         with open(os.path.join(root, "bin", "runtime_version.txt"), "w") as f:
@@ -133,7 +147,16 @@ def main():
                 shutil.copy2(os.path.realpath(hits[0]), dst)
                 lib_paths.append(dst)
 
+        if a.platform == "macos" and lib_paths:
+            # games dropped into games/<name>/ carry an @executable_path/../Frameworks rpath
+            # (the ReMeat .app layout): one shared Frameworks folder there serves them all, and
+            # adding an rpath to their exe often fails (no header padding in older builds)
+            fwdir = os.path.join(root, "games", "Frameworks")
+            os.makedirs(fwdir, exist_ok=True)
+            shutil.copy2(lib_paths[0], os.path.join(fwdir, os.path.basename(lib_paths[0])))
+
         exe = os.path.join(exedir, TOOL_NAME[a.platform])
+        game_exes = []
         if a.game_dir:
             name = os.path.basename(os.path.normpath(a.game_dir))
             gd = os.path.join(root, "games", name)
@@ -141,10 +164,7 @@ def main():
                             ignore=shutil.ignore_patterns("states", "*.log", "*.ppm"))
             # a symlinked romfs (local test seeding) must not leak game data into the archive:
             # zip would recurse into it. the real romfs is extracted at install time anyway (tools/setup)
-            cands = [os.path.join(gd, "romfs")]
-            for entry in os.listdir(gd):
-                cands.append(os.path.join(gd, entry, "romfs"))
-            for cand in cands:
+            for cand in (os.path.join(gd, "SuperMeatBoy_data", "romfs"), os.path.join(gd, "romfs")):
                 if os.path.islink(cand):
                     os.unlink(cand)
             if a.platform == "macos":
@@ -152,11 +172,16 @@ def main():
                 if os.path.exists(gexe):  # exe is in Resources/games/<name>/, libs in MacOS/lib/
                     subprocess.run(["install_name_tool", "-add_rpath",
                                     "@executable_path/../../../MacOS/lib", gexe], capture_output=True)
+                    game_exes.append(gexe)
 
         if a.platform == "macos":
             mac_fix_names(root, exe, lib_paths)
             subprocess.run(["codesign", "--force", "--deep", "--sign", "-",
                             os.path.join(stage, "SwitchRecomp.app")], capture_output=True)
+            # a seeded game exe keeps its old .app signature (bound to that app's Info.plist, invalid
+            # here, and invalidated by the rpath edit): sign it standalone as the last word
+            for gexe in game_exes:
+                subprocess.run(["codesign", "--force", "--sign", "-", gexe], capture_output=True)
 
         for p in [exe] + lib_paths:
             os.chmod(p, 0o755)
@@ -165,6 +190,11 @@ def main():
             os.unlink(a.out)   # zip updates in place and would keep entries that are gone now
         if a.platform == "linux":
             subprocess.run(["tar", "-czf", os.path.abspath(a.out), "-C", stage, "."], check=True)
+        elif a.platform == "macos":
+            # DMG, not zip: zip extraction (other than Finder's) drops the xattrs that carry
+            # nested code signatures, and Gatekeeper then refuses the app. A DMG is byte-exact.
+            subprocess.run(["hdiutil", "create", "-volname", "SwitchRecomp", "-srcfolder", stage,
+                            "-ov", "-format", "UDZO", os.path.abspath(a.out)], check=True)
         else:
             # --symlinks: a seeded game may link its romfs in; store the link, not 200 MB of files
             subprocess.run(["zip", "-qr", "--symlinks", os.path.abspath(a.out), "."],

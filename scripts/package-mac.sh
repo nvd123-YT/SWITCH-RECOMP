@@ -1,5 +1,5 @@
 #!/bin/sh
-# Package dist/macos/<game> into dist/<launcher>-macOS.zip with a .app bundle.
+# Package dist/macos/<game> into dist/ReMeat-macOS.zip with a .app bundle.
 # The .app carries the exe + code module + libSDL2; the (large, user-owned) romfs
 # is NOT bundled: it is extracted at install time by tools/setup (see recomplauncher.json).
 set -e
@@ -16,6 +16,7 @@ cp -R "$SRC/${OUT_NAME}_data/exefs" "$APP/Contents/MacOS/${OUT_NAME}_data/" 2>/d
 cp "$SRC/${OUT_NAME}_data/control.nacp" "$SRC/${OUT_NAME}_data/icon_AmericanEnglish.dat" "$APP/Contents/MacOS/${OUT_NAME}_data/" 2>/dev/null || true
 mkdir -p "$APP/Contents/MacOS/mods" "$APP/Contents/MacOS/states"
 cp recomplauncher.json dist/package-mac/
+cp scripts/FIRST-RUN.txt dist/package-mac/
 mkdir -p dist/package-mac/tools
 cp scripts/setup.py dist/package-mac/tools/
 [ -x tools/hactool ] && cp tools/hactool dist/package-mac/tools/ || true
@@ -63,8 +64,12 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 
 # ad-hoc sign so Gatekeeper lets it run after the usual right-click/open dance
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP" || echo "warning: signature verify failed (Gatekeeper may refuse quarantined copies; the DMG below is unaffected)"
 
-rm -f dist/$LAUNCHER_NAME-macOS.zip
-(cd dist/package-mac && zip -qr "../$LAUNCHER_NAME-macOS.zip" .)
-echo "packaged: dist/$LAUNCHER_NAME-macOS.zip"
+# zip via ditto (preserves the xattrs carrying nested signatures; plain zip/unzip drops them
+# and Gatekeeper then refuses the app) + a DMG, which is byte-exact and the safe download format
+rm -f "dist/$LAUNCHER_NAME-macOS.zip" "dist/$LAUNCHER_NAME-macOS.dmg"
+(cd dist/package-mac && ditto -c -k . "../$LAUNCHER_NAME-macOS.zip")
+hdiutil create -volname "$LAUNCHER_NAME" -srcfolder dist/package-mac -ov -format UDZO "dist/$LAUNCHER_NAME-macOS.dmg" >/dev/null
+echo "packaged: dist/$LAUNCHER_NAME-macOS.dmg (+ .zip)"

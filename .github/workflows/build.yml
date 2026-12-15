@@ -41,7 +41,7 @@ jobs:
           cp "$(brew --prefix)/bin/zstd" tools/zstd
           python3 scripts/package_launcher.py --platform macos --tool dist/SwitchRecomp \
             --runtime engine/bin/runtime_macos_sdl2 --libdir dist/tool-libs --engine engine \
-            --out dist/SwitchRecomp-launcher-macOS.zip
+            --tools-dir tools --out dist/SwitchRecomp-launcher-macOS.dmg
       - name: Recompile + package game (only when game/ is present)
         if: hashFiles('game/exefs/main') != ''
         run: |
@@ -56,7 +56,8 @@ jobs:
             dist/SwitchRecomp
             tools/hactool
             dist/*macOS.zip
-            dist/SwitchRecomp-launcher-macOS.zip
+            dist/*macOS.dmg
+            dist/SwitchRecomp-launcher-macOS.dmg
           if-no-files-found: warn
 
   linux:
@@ -83,7 +84,7 @@ jobs:
           mkdir -p tools && cp /usr/bin/zstd tools/zstd
           python3 scripts/package_launcher.py --platform linux --tool dist/SwitchRecomp.bin \
             --runtime engine/bin/runtime_linux_x11 --libdir dist/tool-libs --engine engine \
-            --out dist/SwitchRecomp-launcher-linux.tar.gz
+            --tools-dir tools --out dist/SwitchRecomp-launcher-linux.tar.gz
           mkdir -p /tmp/sdlwin && cd /tmp/sdlwin
           for u in https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-devel-2.30.9-mingw.tar.gz https://github.com/libsdl-org/SDL_image/releases/download/release-2.8.2/SDL2_image-devel-2.8.2-mingw.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.22.0/SDL2_ttf-devel-2.22.0-mingw.tar.gz; do curl -fsSL -O "$u"; done
           for a in *.tar.gz; do tar xzf "$a"; done
@@ -95,7 +96,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           python3 scripts/package_launcher.py --platform win64 --tool dist/SwitchRecomp.exe \
             --runtime engine/bin/runtime_win64_win32.exe --libdir dist/tool-libs-win --engine engine \
-            --out dist/SwitchRecomp-launcher-windows.zip
+            --tools-dir tools --out dist/SwitchRecomp-launcher-windows.zip
       - name: Build hactool (linux + windows)
         run: |
           git clone --depth 1 https://github.com/SciresM/hactool.git /tmp/hactool
@@ -142,6 +143,7 @@ jobs:
             artifacts/**/*.zip
             artifacts/**/*.tar.gz
             artifacts/**/*.AppImage
+            artifacts/**/*.dmg
           body: |
             SwitchRecomp release. You need your own dump of the game:
             the launcher/release setup extracts it from your NSP + prod.keys at
