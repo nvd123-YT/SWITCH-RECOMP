@@ -36,8 +36,8 @@ Exec=$OUT_NAME
 Icon=$OUT_NAME
 Categories=Game;
 EOF
-  mksquashfs "$APPDIR" "dist/$OUT_NAME.AppImage" -quiet -comp zstd
+  mksquashfs "$APPDIR" "dist/$LAUNCHER_NAME.AppImage" -quiet -comp zstd
   rm -rf "$APPDIR"
-  echo "packaged: dist/$OUT_NAME.AppImage"
+  echo "packaged: dist/$LAUNCHER_NAME.AppImage"
 fi
 echo "packaged: dist/$LAUNCHER_NAME-linux.tar.gz"
