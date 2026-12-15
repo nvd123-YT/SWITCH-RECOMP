@@ -33,10 +33,85 @@ def load_keys(path):
             keys[k] = v
     return keys
 
+_AES_INV = None
+def _aes_tables():
+    global _AES_INV
+    if _AES_INV is not None:
+        return _AES_INV
+    def gf_mul(a, b):
+        p = 0
+        for _ in range(8):
+            if b & 1: p ^= a
+            hi = a & 0x80
+            a = (a << 1) & 0xFF
+            if hi: a ^= 0x1B
+            b >>= 1
+        return p
+    sbox = []
+    for x in range(256):
+        inv = 0
+        if x:
+            for c in range(1, 256):
+                if gf_mul(x, c) == 1:
+                    inv = c; break
+        s = inv
+        for r in (1, 2, 3, 4):
+            s ^= ((inv << r) | (inv >> (8 - r))) & 0xFF
+        sbox.append((s ^ 0x63) & 0xFF)
+    inv_sbox = [0] * 256
+    for i, v in enumerate(sbox):
+        inv_sbox[v] = i
+    _AES_INV = (sbox, inv_sbox, gf_mul)
+    return _AES_INV
+
+def _aes128_ecb_decrypt(key, data):
+    # pure-python AES-128 ECB decrypt (no padding): the fallback for systems without openssl
+    sbox, inv_sbox, gf_mul = _aes_tables()
+    w = list(key)
+    rcon = 1
+    while len(w) < 176:
+        t = w[-4:]
+        if len(w) % 16 == 0:
+            t = [sbox[t[1]] ^ rcon, sbox[t[2]], sbox[t[3]], sbox[t[0]]]
+            rcon = gf_mul(rcon, 2)
+        for x in t:
+            w.append(w[-16] ^ x)
+    out = bytearray()
+    for off in range(0, len(data), 16):
+        s = [data[off + i] ^ w[160 + i] for i in range(16)]
+        for rnd in range(9, 0, -1):
+            for r in range(4):
+                row = [s[r + 4 * c] for c in range(4)]
+                for c in range(4):
+                    s[r + 4 * c] = row[(c - r) % 4]
+            s = [inv_sbox[b] for b in s]
+            s = [s[i] ^ w[rnd * 16 + i] for i in range(16)]
+            for c in range(4):
+                a = s[4 * c:4 * c + 4]
+                s[4 * c + 0] = gf_mul(a[0], 14) ^ gf_mul(a[1], 11) ^ gf_mul(a[2], 13) ^ gf_mul(a[3], 9)
+                s[4 * c + 1] = gf_mul(a[0], 9) ^ gf_mul(a[1], 14) ^ gf_mul(a[2], 11) ^ gf_mul(a[3], 13)
+                s[4 * c + 2] = gf_mul(a[0], 13) ^ gf_mul(a[1], 9) ^ gf_mul(a[2], 14) ^ gf_mul(a[3], 11)
+                s[4 * c + 3] = gf_mul(a[0], 11) ^ gf_mul(a[1], 13) ^ gf_mul(a[2], 9) ^ gf_mul(a[3], 14)
+        for r in range(4):
+            row = [s[r + 4 * c] for c in range(4)]
+            for c in range(4):
+                s[r + 4 * c] = row[(c - r) % 4]
+        s = [inv_sbox[b] for b in s]
+        out += bytes(s[i] ^ w[i] for i in range(16))
+    return bytes(out)
+
 def aes_ecb_dec(key_hex, data):
-    r = subprocess.run(["openssl", "enc", "-aes-128-ecb", "-d", "-K", key_hex[:32], "-nopad"],
-                       input=data, capture_output=True)
-    return r.stdout if r.returncode == 0 else None
+    try:
+        r = subprocess.run(["openssl", "enc", "-aes-128-ecb", "-d", "-K", key_hex[:32], "-nopad"],
+                           input=data, capture_output=True)
+        if r.returncode == 0 and len(r.stdout) == len(data):
+            return r.stdout
+    except (OSError, ValueError):
+        pass   # no openssl on this system (stock Windows): pure-python fallback below
+    try:
+        return _aes128_ecb_decrypt(bytes.fromhex(key_hex[:32]), data)
+    except (ValueError, IndexError):
+        return None
 
 def find_named(base, env):
     names = (base + ".exe", base) if sys.platform.startswith("win") else (base, base + ".exe")
@@ -123,6 +198,22 @@ def find_data_dir(dest):
     for exe in cands:
         if os.path.isfile(exe):
             return os.path.join(os.path.dirname(exe), OUT_NAME + "_data")
+    # generic fallbacks (the bundled tools/setup.py runs without a game.config next to it,
+    # so OUT_NAME may be the "YourGame" placeholder; discover the layout instead):
+    # an exe in dest with its own <name>_data sibling (dest = the folder holding the exe, or ".")
+    for exe in sorted(glob.glob(os.path.join(dest, "*"))):
+        if os.path.isfile(exe):
+            dd = os.path.join(dest, os.path.splitext(os.path.basename(exe))[0] + "_data")
+            if os.path.isdir(dd):
+                return dd
+    # a .app in dest with a *_data dir in its MacOS folder (dest = the folder holding the .app)
+    for dd in sorted(glob.glob(os.path.join(dest, "*.app/Contents/MacOS/*_data"))):
+        if os.path.isdir(dd):
+            return dd
+    # a single *_data dir directly in dest
+    direct = [d for d in sorted(glob.glob(os.path.join(dest, "*_data"))) if os.path.isdir(d)]
+    if len(direct) == 1:
+        return direct[0]
     return os.path.join(dest, OUT_NAME + "_data")
 
 def detect_format(path):

@@ -32,7 +32,8 @@
       "id": "keys",
       "label": "Your Nintendo Switch prod.keys",
       "role": "key",
-      "shared": "switch.prod-keys"
+      "shared": "switch.prod-keys",
+      "optional": true
     },
     {
       "id": "titlekeys",
@@ -58,12 +59,17 @@
           "type": "file",
           "extensions": [
             "nsp",
-            "xci",
-            "nup"
+            "xci"
           ],
           "requires": [
             "keys",
             "titlekeys"
+          ]
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "nup"
           ]
         }
       ]
@@ -78,12 +84,17 @@
           "type": "file",
           "extensions": [
             "nsp",
-            "xci",
-            "nup"
+            "xci"
           ],
           "requires": [
             "keys",
             "titlekeys"
+          ]
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "nup"
           ]
         }
       ]
