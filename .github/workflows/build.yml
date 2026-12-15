@@ -80,7 +80,7 @@ jobs:
         run: |
           mkdir -p dist/tool-libs dist/tool-libs-win
           for f in libSDL2-2.0.so.0 libSDL2_ttf-2.0.so.0 libSDL2_image-2.0.so.0; do cp -L /usr/lib/x86_64-linux-gnu/$f dist/tool-libs/; done
-          cp /usr/bin/zstd tools/zstd
+          mkdir -p tools && cp /usr/bin/zstd tools/zstd
           python3 scripts/package_launcher.py --platform linux --tool dist/SwitchRecomp.bin \
             --runtime engine/bin/runtime_linux_x11 --libdir dist/tool-libs --engine engine \
             --out dist/SwitchRecomp-launcher-linux.tar.gz
