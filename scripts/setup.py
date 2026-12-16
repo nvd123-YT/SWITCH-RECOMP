@@ -529,6 +529,13 @@ def main():
     finally:
         shutil.rmtree(work_root, ignore_errors=True)   # unpacked NCAs are large; the game data stays
     print("done: your game is in %s" % datadir, flush=True)
+    if a.dest:
+        # One stable completion file works whether the install root is a release
+        # folder or the macOS .app bundle itself.
+        os.makedirs(a.dest, exist_ok=True)
+        marker = os.path.join(a.dest, ".recomplauncher-setup.done")
+        with open(marker, "w", encoding="utf-8") as done_file:
+            done_file.write("setup complete\\n")
 
 if __name__ == "__main__":
     main()
