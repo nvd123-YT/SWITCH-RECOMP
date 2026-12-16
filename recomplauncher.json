@@ -102,9 +102,8 @@
   ],
   "prepare": {
     "program": [
-      "python3",
-      "py",
-      "python"
+      "tools/setup-launcher.exe",
+      "tools/setup-launcher"
     ],
     "args": [
       "{install}/tools/setup.py",
