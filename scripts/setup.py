@@ -198,6 +198,11 @@ def find_data_dir(dest):
     for exe in cands:
         if os.path.isfile(exe):
             return os.path.join(os.path.dirname(exe), OUT_NAME + "_data")
+    # When RecompLauncher imports a macOS .app itself, {install} is the app root.
+    # Its game data belongs beside the executable under Contents/MacOS, not at the app root.
+    app_data = [d for d in sorted(glob.glob(os.path.join(dest, "Contents", "MacOS", "*_data"))) if os.path.isdir(d)]
+    if len(app_data) == 1:
+        return app_data[0]
     # generic fallbacks (the bundled tools/setup.py runs without a game.config next to it,
     # so OUT_NAME may be the "YourGame" placeholder; discover the layout instead):
     # an exe in dest with its own <name>_data sibling (dest = the folder holding the exe, or ".")
