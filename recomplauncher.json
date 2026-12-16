@@ -103,10 +103,11 @@
   "prepare": {
     "program": [
       "tools/setup-launcher.exe",
-      "tools/setup-launcher"
+      "tools/setup-launcher",
+      "Contents/MacOS/tools/setup-launcher.exe",
+      "Contents/MacOS/tools/setup-launcher"
     ],
     "args": [
-      "{install}/tools/setup.py",
       "--progress-lines",
       "--game={input:game}",
       "--keys={input:keys}",
