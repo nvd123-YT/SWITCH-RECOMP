@@ -19,6 +19,7 @@ cp recomplauncher.json dist/package-mac/
 cp scripts/FIRST-RUN.txt dist/package-mac/
 mkdir -p dist/package-mac/tools
 cp scripts/setup.py dist/package-mac/tools/
+cc -O2 -Wall -Wextra scripts/setup-launcher.c -o "dist/package-mac/tools/setup-launcher"
 [ -x tools/hactool ] && cp tools/hactool dist/package-mac/tools/ || true
 [ -x tools/zstd ] && cp tools/zstd dist/package-mac/tools/ || true
 
