@@ -23,6 +23,10 @@ cc -O2 -Wall -Wextra scripts/setup-launcher.c -o "dist/package-mac/tools/setup-l
 [ -x tools/hactool ] && cp tools/hactool dist/package-mac/tools/ || true
 [ -x tools/zstd ] && cp tools/zstd dist/package-mac/tools/ || true
 
+# Keep the one-time setup helper available when the .app itself is selected.
+mkdir -p "$APP/tools"
+cp -R dist/package-mac/tools/. "$APP/tools/"
+
 # SDL2 dylib into Frameworks (from brew or SDL2_PREFIX). the exe references
 # @rpath/libSDL2-2.0.0.dylib, so keep that file name and add the rpath; the dylib's
 # own install id (an absolute build-machine path) is rewritten to match
