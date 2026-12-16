@@ -140,6 +140,10 @@
           "if": "{install}/SwitchRecomp.app/Contents/MacOS/YourGame.ini"
         },
         {
+          "path": "{install}/Contents/MacOS/YourGame.ini",
+          "if": "{install}/Contents/MacOS/YourGame.ini"
+        },
+        {
           "path": "{install}/YourGame.ini"
         }
       ]
@@ -152,7 +156,12 @@
         "if": "{install}/YourGame_data/save"
       },
       {
-        "path": "{install}/SwitchRecomp.app/Contents/MacOS/YourGame_data/save"
+        "path": "{install}/SwitchRecomp.app/Contents/MacOS/YourGame_data/save",
+        "if": "{install}/SwitchRecomp.app/Contents/MacOS/YourGame_data/save"
+      },
+      {
+        "path": "{install}/Contents/MacOS/YourGame_data/save",
+        "if": "{install}/Contents/MacOS/YourGame_data/save"
       }
     ],
     "logs": [
@@ -161,13 +170,19 @@
         "if": "{install}/YourGame.log"
       },
       {
-        "path": "{install}/SwitchRecomp.app/Contents/MacOS"
+        "path": "{install}/SwitchRecomp.app/Contents/MacOS",
+        "if": "{install}/SwitchRecomp.app/Contents/MacOS"
+      },
+      {
+        "path": "{install}/Contents/MacOS",
+        "if": "{install}/Contents/MacOS"
       }
     ]
   },
   "saves": [
     "{install}/YourGame_data/save",
-    "{install}/SwitchRecomp.app/Contents/MacOS/YourGame_data/save"
+    "{install}/SwitchRecomp.app/Contents/MacOS/YourGame_data/save",
+    "{install}/Contents/MacOS/YourGame_data/save"
   ],
   "settings": [
     {
