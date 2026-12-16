@@ -13,6 +13,7 @@ cp "$SRC/${OUT_NAME}_data/control.nacp" "$SRC/${OUT_NAME}_data/icon_AmericanEngl
 cp recomplauncher.json "$PKG/"
 cp scripts/FIRST-RUN.txt "$PKG/"
 mkdir -p "$PKG/tools" && cp scripts/setup.py "$PKG/tools/"
+cc -O2 -Wall -Wextra scripts/setup-launcher.c -o "$PKG/tools/setup-launcher"
 [ -x tools/hactool ] && cp tools/hactool "$PKG/tools/" || true
 [ -x tools/zstd ] && cp tools/zstd "$PKG/tools/" || true
 tar -czf "dist/$LAUNCHER_NAME-linux.tar.gz" -C "$PKG" .
