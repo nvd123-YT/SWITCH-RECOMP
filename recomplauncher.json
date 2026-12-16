@@ -118,8 +118,7 @@
     ],
     "label": "Extracting your game (about a minute)",
     "done": [
-      "{install}/YourGame_data/romfs",
-      "{install}/SwitchRecomp.app/Contents/MacOS/YourGame_data/romfs"
+      "{install}/.recomplauncher-setup.done"
     ]
   },
   "start": {
