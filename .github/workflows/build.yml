@@ -23,6 +23,7 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror scripts/setup-launcher.c -o /tmp/setup-launcher-linux
           python3 -m json.tool recomplauncher.json >/dev/null
+          python3 scripts/test_setup_paths.py
           grep -Fq '"tools/setup-launcher.exe"' recomplauncher.json
           grep -Fq '"tools/setup-launcher"' recomplauncher.json
           sh -n scripts/package-linux.sh scripts/package-mac.sh scripts/package-win.sh
