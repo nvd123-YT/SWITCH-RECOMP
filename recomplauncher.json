@@ -118,7 +118,7 @@
     ],
     "label": "Extracting your game (about a minute)",
     "done": [
-      "{install}/.recomplauncher-setup.done"
+      "{data}/.recomplauncher-setup.done"
     ]
   },
   "start": {
