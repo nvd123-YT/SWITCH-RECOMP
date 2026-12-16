@@ -15,11 +15,24 @@ on:
 # (checkout uses clean: false so the untracked game/ dump survives).
 
 jobs:
+  validate-recomplauncher:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate setup manifest and native helper
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror scripts/setup-launcher.c -o /tmp/setup-launcher-linux
+          python3 -m json.tool recomplauncher.json >/dev/null
+          grep -Fq '"tools/setup-launcher.exe"' recomplauncher.json
+          grep -Fq '"tools/setup-launcher"' recomplauncher.json
+          sh -n scripts/package-linux.sh scripts/package-mac.sh scripts/package-win.sh
   macos:
     runs-on: ${{ vars.SWITCHRECOMP_MACOS_RUNNER || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive, clean: false }
+      - name: Validate macOS setup launcher
+        run: cc -std=c11 -O2 -Wall -Wextra -Werror scripts/setup-launcher.c -o /tmp/setup-launcher-macos
       - name: Install SDL2
         run: brew install sdl2 sdl2_ttf sdl2_image pkg-config zstd
       - name: Build hactool
@@ -70,6 +83,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential python3 zlib1g-dev libsdl2-dev libx11-dev libgl-dev libegl-dev \
             libsdl2-ttf-dev libsdl2-image-dev pkg-config mingw-w64 gcc-mingw-w64-x86-64-win32 squashfs-tools zip zstd
+      - name: Validate Windows setup launcher
+        run: |
+          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -static -municode scripts/setup-launcher.c -o /tmp/setup-launcher.exe
+          file /tmp/setup-launcher.exe | grep -q 'PE32+'
       - name: Build runtimes (linux x11, headless, windows cross)
         run: |
           python3 engine/switchrecomp.py --build-runtime --target linux --backend x11 --cc gcc
@@ -131,7 +148,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux]
+    needs: [validate-recomplauncher, macos, linux]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
