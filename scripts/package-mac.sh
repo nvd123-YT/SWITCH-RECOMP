@@ -23,6 +23,11 @@ cc -O2 -Wall -Wextra scripts/setup-launcher.c -o "dist/package-mac/tools/setup-l
 [ -x tools/hactool ] && cp tools/hactool dist/package-mac/tools/ || true
 [ -x tools/zstd ] && cp tools/zstd dist/package-mac/tools/ || true
 
+# A Mac app can itself be the install folder; keep the setup helper and tools
+# beside its executable so its relative setup.py and hactool lookups still work.
+mkdir -p "$APP/Contents/MacOS/tools"
+cp -R dist/package-mac/tools/. "$APP/Contents/MacOS/tools/"
+
 # Keep the one-time setup helper available when the .app itself is selected.
 mkdir -p "$APP/tools"
 cp -R dist/package-mac/tools/. "$APP/tools/"
